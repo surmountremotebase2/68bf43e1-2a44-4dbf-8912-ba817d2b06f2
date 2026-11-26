@@ -25,9 +25,8 @@ class TradingStrategy(Strategy):
             "EEMS",
             "XSVM",
             "RSP",
-            "SMH",
-            "XLV",
-            "XLK",
+            "IXJ",
+            "QQQ",
         ]
         # Deduplicate while preserving order
         self.tickers = list(dict.fromkeys(raw_tickers))
