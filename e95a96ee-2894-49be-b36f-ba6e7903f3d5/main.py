@@ -16,14 +16,10 @@ class TradingStrategy(Strategy):
         # Raw ticker list from specification (contains duplicate 'RSP')
         raw_tickers = [
             "VT",
-            "RSP",
             "AGGH",
             "VCRB",
-            "DBC",
             "BIL",
             "GLD",
-            "EEMS",
-            "XSVM",
             "RSP",
             "IXJ",
             "QQQ",
