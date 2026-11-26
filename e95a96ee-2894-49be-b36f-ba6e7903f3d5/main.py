@@ -25,6 +25,7 @@ class TradingStrategy(Strategy):
             "RSP",
             "AGGH",
             "VCRB",
+            "DBC",
             "BIL",
             "GLD",
             "EEMS",
