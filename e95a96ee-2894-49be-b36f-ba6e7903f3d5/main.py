@@ -30,9 +30,9 @@ class TradingStrategy(Strategy):
         ]
         # Deduplicate while preserving order
         self.tickers = list(dict.fromkeys(raw_tickers))
-        self.target_vol = 0.05       # 5% annualized target volatility
-        self.vwap_length = 100       # 210-day VWAP trend filter
-        self.vol_lookback = 20       # 20-day realized volatility window
+        self.target_vol = 0.1       # 5% annualized target volatility
+        self.vwap_length = 200       # 210-day VWAP trend filter
+        self.vol_lookback = 65       # 20-day realized volatility window
         self.last_allocation = None  # Cache previous allocation for non-Thursday runs
 
     @property
