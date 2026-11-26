@@ -1,26 +1,26 @@
-import math
-
+import numpy as np
+import pandas as pd
 from surmount.base_class import Strategy, TargetAllocation
+from surmount.technical_indicators import VWAP
+from surmount.logging import log
 
 
 class TradingStrategy(Strategy):
     """
-    Weekly Volatility Targeting with 210-Day VWAP Filter
+    Weekly Volatility-Targeted ETF Momentum/Trend Strategy.
 
-
-    Method:
-        1. Rebalance every 5 trading sessions.
-        2. Exclude ETFs trading below their 210-day VWAP.
-        3. Equally weight the remaining ETFs.
-        4. Estimate annualized portfolio volatility using
-           the trailing 63 daily portfolio returns.
-        5. Scale exposure to target 5% annualized volatility.
-        6. Cap total allocation at 100% (no leverage).
-        7. Return the same target allocation between rebalances.
+    Logic:
+    1. Rebalances once a week (every 5 trading days on a 1-day interval).
+    2. Filters out any ETF trading below its 210-day VWAP.
+    3. Sizes the remaining active basket using inverse-volatility weighting
+       and scales total exposure to target an annualized portfolio volatility of 5%.
+    4. Caps total allocation at 1.0 (unlevered, remaining weight stays in cash)
+       and ensures the sum of allocations is strictly between 0 and 1.
     """
 
     def __init__(self):
-        self.tickers = [
+        # Deduplicate tickers while preserving order ("RSP" appeared twice in the prompt list)
+        raw_tickers = [
             "VT",
             "RSP",
             "AGGH",
@@ -35,270 +35,177 @@ class TradingStrategy(Strategy):
             "XLV",
             "XLK",
         ]
+        self.tickers = list(dict.fromkeys(raw_tickers))
 
-        self.vwap_period = 210
-        self.volatility_lookback = 63
-        self.rebalance_period = 5
+        # Strategy parameters
+        self.vwap_length = 210
+        self.vol_lookback = 60          # ~3 months of daily returns for realized vol estimation
+        self.target_annual_vol = 0.05   # 5% annualized target volatility
+        self.rebalance_days = 5         # Weekly rebalance (every 5 trading bars)
 
-        self.target_volatility = 0.1
-        self.annualization_factor = math.sqrt(252)
+        # State tracking for weekly rebalancing
+        self._last_rebalance_date = None
+        self._bars_since_rebalance = 0
+        self._current_allocations = {ticker: 0.0 for ticker in self.tickers}
 
     @property
     def assets(self):
+        """Defines the universe of ETFs traded by the strategy."""
         return self.tickers
 
     @property
     def interval(self):
+        """Uses daily bars so 210 periods correspond to 210 trading days."""
         return "1day"
 
     @property
     def data(self):
+        """No external fundamental/alternative data required beyond OHLCV."""
         return []
 
-    def _get_vwap(self, ohlcv, ticker, end_index):
+    def _should_rebalance(self, ohlcv_data):
         """
-        Calculate rolling 210-session VWAP using typical price:
-            (High + Low + Close) / 3
-
-        VWAP = Sum(Typical Price * Volume) / Sum(Volume)
+        Determines whether a weekly rebalance should occur on the current bar.
+        Uses timestamps if available (rebalancing on the first trading day of a new ISO week),
+        falling back to a 5-bar counter.
         """
+        if not ohlcv_data:
+            return False
 
-        start_index = end_index - self.vwap_period + 1
+        latest_bar = ohlcv_data[-1]
+        # Extract date string from any available ticker record in the latest bar
+        sample_date = None
+        for ticker in self.tickers:
+            if ticker in latest_bar and "date" in latest_bar[ticker]:
+                sample_date = latest_bar[ticker]["date"]
+                break
 
-        if start_index < 0:
-            return None
+        if sample_date is not None:
+            try:
+                current_dt = pd.to_datetime(sample_date)
+                if self._last_rebalance_date is None:
+                    self._last_rebalance_date = current_dt
+                    return True
 
-        price_volume_sum = 0.0
-        volume_sum = 0.0
-
-        try:
-            for i in range(start_index, end_index + 1):
-                bar = ohlcv[i][ticker]
-
-                high = float(bar["high"])
-                low = float(bar["low"])
-                close = float(bar["close"])
-                volume = float(bar["volume"])
-
-                if not all(
-                    math.isfinite(x)
-                    for x in [high, low, close, volume]
-                ):
-                    return None
-
-                if high <= 0 or low <= 0 or close <= 0 or volume <= 0:
-                    return None
-
-                typical_price = (high + low + close) / 3.0
-
-                price_volume_sum += typical_price * volume
-                volume_sum += volume
-
-            if volume_sum <= 0:
-                return None
-
-            return price_volume_sum / volume_sum
-
-        except (KeyError, IndexError, TypeError, ValueError):
-            return None
-
-    def _get_daily_returns(self, ohlcv, ticker, end_index):
-        """
-        Calculate the trailing 63 daily close-to-close returns.
-        """
-
-        start_index = end_index - self.volatility_lookback
-
-        if start_index < 0:
-            return None
-
-        returns = []
-
-        try:
-            previous_close = float(
-                ohlcv[start_index][ticker]["close"]
-            )
-
-            if not math.isfinite(previous_close) or previous_close <= 0:
-                return None
-
-            for i in range(start_index + 1, end_index + 1):
-                current_close = float(
-                    ohlcv[i][ticker]["close"]
+                # Trigger rebalance when entering a new calendar week
+                current_week = (current_dt.isocalendar().year, current_dt.isocalendar().week)
+                last_week = (
+                    self._last_rebalance_date.isocalendar().year,
+                    self._last_rebalance_date.isocalendar().week,
                 )
+                if current_week != last_week:
+                    self._last_rebalance_date = current_dt
+                    return True
+                return False
+            except Exception:
+                pass
 
-                if (
-                    not math.isfinite(current_close)
-                    or current_close <= 0
-                ):
-                    return None
+        # Fallback: rebalance every 5 trading days
+        if self._bars_since_rebalance == 0 or self._bars_since_rebalance >= self.rebalance_days:
+            self._bars_since_rebalance = 1
+            return True
 
-                daily_return = (
-                    current_close / previous_close
-                ) - 1.0
-
-                returns.append(daily_return)
-                previous_close = current_close
-
-            if len(returns) != self.volatility_lookback:
-                return None
-
-            return returns
-
-        except (KeyError, IndexError, TypeError, ValueError):
-            return None
-
-    def _sample_std(self, values):
-        """Sample standard deviation."""
-
-        if len(values) < 2:
-            return 0.0
-
-        mean = sum(values) / len(values)
-
-        variance = sum(
-            (value - mean) ** 2
-            for value in values
-        ) / (len(values) - 1)
-
-        return math.sqrt(max(variance, 0.0))
+        self._bars_since_rebalance += 1
+        return False
 
     def run(self, data):
-
+        """
+        Executes the strategy on each time step and returns a TargetAllocation object.
+        """
         ohlcv = data.get("ohlcv", [])
 
-        current_index = len(ohlcv) - 1
+        # Guard against empty or insufficient history for 210-day VWAP
+        if not ohlcv or len(ohlcv) < self.vwap_length:
+            log(f"Insufficient OHLCV history ({len(ohlcv)}/{self.vwap_length} bars). Holding cash.")
+            return TargetAllocation({ticker: 0.0 for ticker in self.tickers})
 
-        required_history = max(
-            self.vwap_period,
-            self.volatility_lookback + 1
-        )
-
-        if current_index < required_history - 1:
-            return TargetAllocation({})
-
-        # Use the most recent scheduled weekly rebalance point.
-        rebalance_index = (
-            current_index -
-            (current_index % self.rebalance_period)
-        )
-
-        # --------------------------------------------------
-        # 1. Apply the 210-day VWAP filter.
-        # --------------------------------------------------
+        # Hold existing target weights between weekly rebalances
+        if not self._should_rebalance(ohlcv):
+            return TargetAllocation(self._current_allocations)
 
         active_etfs = []
+        close_series_map = {}
 
+        # Step 1: Filter ETFs that are at or above their 210-day VWAP
         for ticker in self.tickers:
-
-            try:
-                current_close = float(
-                    ohlcv[rebalance_index][ticker]["close"]
-                )
-
-                vwap = self._get_vwap(
-                    ohlcv,
-                    ticker,
-                    rebalance_index
-                )
-
-                if (
-                    vwap is not None
-                    and math.isfinite(current_close)
-                    and current_close > 0
-                    and current_close >= vwap
-                ):
-                    active_etfs.append(ticker)
-
-            except (KeyError, IndexError, TypeError, ValueError):
+            # Verify latest bar has valid price data for this ticker
+            if ticker not in ohlcv[-1] or ohlcv[-1][ticker].get("close") is None:
                 continue
 
-        allocation = {
-            ticker: 0.0
-            for ticker in self.tickers
-        }
+            current_close = float(ohlcv[-1][ticker]["close"])
+            vwap_values = VWAP(ticker, ohlcv, length=self.vwap_length)
 
+            if not vwap_values or vwap_values[-1] is None or np.isnan(vwap_values[-1]):
+                log(f"Skipping {ticker}: 210-day VWAP unavailable.")
+                continue
+
+            latest_vwap = float(vwap_values[-1])
+
+            # Keep only ETFs trading above their 210-day VWAP
+            if current_close > latest_vwap:
+                # Extract historical closes for covariance/volatility estimation
+                closes = [
+                    bar[ticker]["close"]
+                    for bar in ohlcv[-(self.vol_lookback + 1) :]
+                    if ticker in bar and bar[ticker].get("close") is not None
+                ]
+                if len(closes) >= 20:
+                    active_etfs.append(ticker)
+                    close_series_map[ticker] = pd.Series(closes, dtype=float)
+            else:
+                log(f"Removed {ticker}: close ({current_close:.2f}) < 210d VWAP ({latest_vwap:.2f}).")
+
+        # If no ETF passes the 210-day VWAP filter, allocate 100% to cash (0 weights)
         if not active_etfs:
-            return TargetAllocation(allocation)
+            log("No ETFs above 210-day VWAP. Moving 100% to cash.")
+            self._current_allocations = {ticker: 0.0 for ticker in self.tickers}
+            return TargetAllocation(self._current_allocations)
 
-        # --------------------------------------------------
-        # 2. Calculate historical returns for eligible ETFs.
-        # --------------------------------------------------
+        # Step 2: Estimate realized volatility and portfolio covariance
+        returns_df = pd.DataFrame(close_series_map).pct_change().dropna()
 
-        valid_returns = {}
+        if returns_df.empty or len(returns_df) < 10:
+            log("Insufficient return observations for volatility calculation. Holding cash.")
+            self._current_allocations = {ticker: 0.0 for ticker in self.tickers}
+            return TargetAllocation(self._current_allocations)
 
+        # Annualized asset volatilities (252 trading days/year)
+        asset_vols = returns_df.std() * np.sqrt(252)
+        # Replace zero or near-zero volatilities (e.g., BIL) with a small floor to prevent division by zero
+        asset_vols = asset_vols.replace(0.0, np.nan).fillna(0.005).clip(lower=0.005)
+
+        # Inverse-volatility initial weights across the active basket
+        inv_vols = 1.0 / asset_vols
+        base_weights = inv_vols / inv_vols.sum()
+
+        # Annualized covariance matrix of active ETFs to account for cross-asset correlation
+        cov_matrix = returns_df.cov() * 252
+        w_vec = base_weights.reindex(cov_matrix.columns).fillna(0.0).values
+        portfolio_variance = float(np.dot(w_vec.T, np.dot(cov_matrix.values, w_vec)))
+        portfolio_vol = np.sqrt(max(portfolio_variance, 1e-8))
+
+        # Step 3: Scale basket exposure to hit the 5% annualized volatility target
+        vol_scalar = self.target_annual_vol / portfolio_vol
+
+        # Cap leverage at 1.0 so total allocation stays within [0, 1]
+        vol_scalar = min(vol_scalar, 1.0)
+
+        new_allocations = {ticker: 0.0 for ticker in self.tickers}
         for ticker in active_etfs:
+            weight = float(base_weights.get(ticker, 0.0) * vol_scalar)
+            new_allocations[ticker] = max(0.0, round(weight, 6))
 
-            returns = self._get_daily_returns(
-                ohlcv,
-                ticker,
-                rebalance_index
-            )
+        # Safety normalization check to guarantee sum is strictly <= 1.0
+        total_weight = sum(new_allocations.values())
+        if total_weight > 1.0:
+            for ticker in new_allocations:
+                new_allocations[ticker] = round(new_allocations[ticker] / total_weight, 6)
 
-            if returns is not None:
-                valid_returns[ticker] = returns
-
-        active_etfs = list(valid_returns.keys())
-
-        if not active_etfs:
-            return TargetAllocation(allocation)
-
-        # --------------------------------------------------
-        # 3. Calculate equal-weight portfolio daily returns.
-        # --------------------------------------------------
-
-        number_of_assets = len(active_etfs)
-
-        portfolio_returns = []
-
-        for i in range(self.volatility_lookback):
-
-            daily_portfolio_return = sum(
-                valid_returns[ticker][i]
-                for ticker in active_etfs
-            ) / number_of_assets
-
-            portfolio_returns.append(daily_portfolio_return)
-
-        # --------------------------------------------------
-        # 4. Estimate annualized realized portfolio volatility.
-        # --------------------------------------------------
-
-        daily_volatility = self._sample_std(
-            portfolio_returns
+        self._current_allocations = new_allocations
+        log(
+            f"Weekly rebalance complete | Active ETFs: {len(active_etfs)}/{len(self.tickers)} | "
+            f"Est. Basket Vol: {portfolio_vol:.2%} | Scalar: {vol_scalar:.2f} | "
+            f"Total Invested: {sum(self._current_allocations.values()):.2%}"
         )
 
-        annualized_volatility = (
-            daily_volatility * self.annualization_factor
-        )
-
-        if (
-            not math.isfinite(annualized_volatility)
-            or annualized_volatility <= 0
-        ):
-            return TargetAllocation(allocation)
-
-        # --------------------------------------------------
-        # 5. Scale exposure to the 5% volatility target.
-        # --------------------------------------------------
-
-        exposure = (
-            self.target_volatility /
-            annualized_volatility
-        )
-
-        # Long-only, unleveraged implementation.
-        exposure = min(max(exposure, 0.0), 1.0)
-
-        # --------------------------------------------------
-        # 6. Equal-weight the active basket and scale exposure.
-        # --------------------------------------------------
-
-        weight_per_asset = (
-            exposure / number_of_assets
-        )
-
-        for ticker in active_etfs:
-            allocation[ticker] = weight_per_asset
-
-        return TargetAllocation(allocation)
+        return TargetAllocation(self._current_allocations)
