@@ -7,9 +7,6 @@ class TradingStrategy(Strategy):
     """
     Weekly Volatility Targeting with 210-Day VWAP Filter
 
-    Universe:
-        VWCE, SXR8, AGGH, IEAC, IB01, SGLN, EIMI,
-        WRLD, RSP, SMH, XLV, XLK
 
     Method:
         1. Rebalance every 5 trading sessions.
@@ -24,14 +21,14 @@ class TradingStrategy(Strategy):
 
     def __init__(self):
         self.tickers = [
-            "VWCE",
-            "SXR8",
+            "VT",
+            "RSP",
             "AGGH",
-            "IEAC",
-            "IB01",
-            "SGLN",
-            "EIMI",
-            "WRLD",
+            "VCRB",
+            "BIL",
+            "GLD",
+            "EEMS",
+            "XSVM",
             "RSP",
             "SMH",
             "XLV",
