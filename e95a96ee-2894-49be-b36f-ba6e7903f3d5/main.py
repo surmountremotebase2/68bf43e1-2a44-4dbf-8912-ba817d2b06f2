@@ -40,7 +40,7 @@ class TradingStrategy(Strategy):
         self.volatility_lookback = 63
         self.rebalance_period = 5
 
-        self.target_volatility = 0.05
+        self.target_volatility = 0.1
         self.annualization_factor = math.sqrt(252)
 
     @property
