@@ -110,7 +110,7 @@ class TradingStrategy(Strategy):
         ohlcv_data = data.get("ohlcv", [])
 
         # Fallback to 100% BIL if there is insufficient historical data
-        if not ohlcv_data or len(ohlcv_data) < self.vwap_length:
+        if not ohlcv_data or len(ohlcv_data) < 1:
             log("Insufficient OHLCV history for 210-day VWAP; allocating 100% to BIL.")
             default_alloc = {t: (1.0 if t == "BIL" else 0.0) for t in self.assets}
             self.last_allocation = default_alloc
