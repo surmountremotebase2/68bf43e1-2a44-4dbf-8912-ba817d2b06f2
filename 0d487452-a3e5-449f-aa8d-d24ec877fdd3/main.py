@@ -13,7 +13,7 @@ class TradingStrategy(Strategy):
         base_weights = {
             "BND": 0.22,
             "IEF": 0.15,
-            "SHY": 0.10,
+            "BIL": 0.10,
             "SCHP": 0.10,
             "BNDX": 0.08,
             "SPLV": 0.10,
