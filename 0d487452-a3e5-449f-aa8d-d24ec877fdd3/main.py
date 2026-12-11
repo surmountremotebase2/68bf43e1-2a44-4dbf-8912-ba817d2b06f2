@@ -8,7 +8,7 @@ import pandas_ta as ta
 class ConservativeVolTiltStrategy(Strategy):
     def __init__(self):
         # Tactical tilt signal & execution tickers
-        self.tilt_tickers = ["QQQ", "GLD", "BIL"]
+        self.tilt_tickers = ["QQQ", "GLD", "BIL", "SPY"]
 
         # Static Conservative UCITS Base Portfolio (weights sum to 1.00)
         # Replace symbols with your broker's exact ticker symbols if needed
