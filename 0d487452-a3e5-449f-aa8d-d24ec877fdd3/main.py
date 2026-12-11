@@ -1,46 +1,68 @@
-import pandas as pd
 import math
+import pandas as pd
 
 from surmount.base_class import Strategy, TargetAllocation
-from surmount.logging import log
-
 
 
 class TradingStrategy(Strategy):
 
     def __init__(self):
 
+        # --------------------------------------------------
+        # Strategic allocation: defensive portfolio
+        # --------------------------------------------------
+
         self.base_weights = {
-            "BND": 0.22,
-            "IEF": 0.15,
-            "BIL": 0.10,
-            "SCHP": 0.10,
-            "BNDX": 0.08,
-            "SPLV": 0.10,
-            "VTI": 0.10,
-            "VXUS": 0.05,
+            "BIL": 0.30,
+            "SHY": 0.20,
+            "IEF": 0.10,
+            "BND": 0.10,
             "GLD": 0.10,
+            "SPLV": 0.10,
+            "VTI": 0.05,
+            "VXUS": 0.05,
         }
 
+        # --------------------------------------------------
+        # Tactical rotation
+        # --------------------------------------------------
 
-        # Rotation parameters
         self.ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
 
-        self.RATIO_FAST_EMA = 5
+        self.RATIO_FAST_EMA = 10
         self.RATIO_SLOW_SMA = 50
-        self.TREND_SMA = 300
+        self.TREND_SMA = 200
+        self.SIGNAL_CONFIRMATION = 5
 
-        # Volatility sizing parameters
-        self.VOL_LOOKBACK = 64
+        # --------------------------------------------------
+        # Tactical volatility sizing
+        # --------------------------------------------------
+
+        self.TILT_VOL_LOOKBACK = 126
         self.VOL_ANNUALIZATION = 252
 
-        self.TARGET_VOL_CONTRIBUTION = 0.08
-        self.MIN_VOL_FLOOR = 0.05
-        self.MAX_TILT_WEIGHT = 0.40
+        self.TARGET_TILT_VOL = 0.035
+        self.MIN_TILT_VOL = 0.10
+        self.MAX_TILT_WEIGHT = 0.15
+        self.TILT_STEP = 0.05
+
+        # --------------------------------------------------
+        # Portfolio-level volatility control
+        # --------------------------------------------------
+
+        self.PORTFOLIO_VOL_LOOKBACK = 126
+        self.TARGET_PORTFOLIO_VOL = 0.05
+        self.RISK_SCALE_STEP = 0.05
+
+        # --------------------------------------------------
+        # Data configuration
+        # --------------------------------------------------
 
         self.tickers = list(dict.fromkeys(
-            list(self.base_weights.keys()) + self.ROTATION_ASSETS
+            list(self.base_weights.keys())
+            + self.ROTATION_ASSETS
         ))
+
         self.data_list = []
 
     @property
@@ -55,17 +77,20 @@ class TradingStrategy(Strategy):
     def data(self):
         return self.data_list
 
-    def _base_allocation(self):
-        return dict(self.base_weights)
+    # ======================================================
+    # PRICE EXTRACTION
+    # ======================================================
 
     def _extract_prices(self, ohlcv):
 
         records = []
 
         for bar in ohlcv:
+
             row = {}
 
-            for ticker in self.ROTATION_ASSETS:
+            for ticker in self.tickers:
+
                 try:
                     price = float(bar[ticker]["close"])
 
@@ -83,87 +108,106 @@ class TradingStrategy(Strategy):
             return None
 
         prices = pd.DataFrame(records)
-        prices = prices.replace(
-            [float("inf"), float("-inf")], float("nan")
-        )
 
-        # All three rotation assets must have aligned observations.
-        prices = prices.dropna()
+        prices = prices.replace(
+            [float("inf"), float("-inf")],
+            float("nan")
+        )
 
         return prices
 
+    # ======================================================
+    # ROTATION SIGNAL
+    # ======================================================
+
     def _select_rotation_asset(self, prices):
 
-        qqq = prices["QQQ"]
-        gld = prices["GLD"]
+        signal_prices = prices[["QQQ", "GLD"]].dropna()
 
-        # Relative strength ratio
+        if len(signal_prices) < self.TREND_SMA:
+            return "BIL"
+
+        qqq = signal_prices["QQQ"]
+        gld = signal_prices["GLD"]
+
         ratio = qqq / gld
 
-        # Trend and relative momentum indicators
-        qqq_sma300 = qqq.rolling(
+        qqq_sma = qqq.rolling(
             window=self.TREND_SMA
         ).mean()
 
-        gld_sma300 = gld.rolling(
+        gld_sma = gld.rolling(
             window=self.TREND_SMA
         ).mean()
 
-        ratio_sma50 = ratio.rolling(
+        ratio_sma = ratio.rolling(
             window=self.RATIO_SLOW_SMA
         ).mean()
 
-        ratio_ema5 = ratio.ewm(
+        ratio_ema = ratio.ewm(
             span=self.RATIO_FAST_EMA,
             adjust=False,
             min_periods=self.RATIO_FAST_EMA
         ).mean()
 
-        # Latest completed observation
+        if len(ratio) < self.SIGNAL_CONFIRMATION:
+            return "BIL"
+
+        # Require persistent relative-strength confirmation.
+        qqq_confirmation = (
+            ratio_ema.tail(self.SIGNAL_CONFIRMATION)
+            >
+            ratio_sma.tail(self.SIGNAL_CONFIRMATION)
+        ).all()
+
+        gld_confirmation = (
+            ratio_ema.tail(self.SIGNAL_CONFIRMATION)
+            <
+            ratio_sma.tail(self.SIGNAL_CONFIRMATION)
+        ).all()
+
         qqq_last = qqq.iloc[-1]
         gld_last = gld.iloc[-1]
 
-        qqq_trend = qqq_sma300.iloc[-1]
-        gld_trend = gld_sma300.iloc[-1]
-
-        ratio_fast = ratio_ema5.iloc[-1]
-        ratio_slow = ratio_sma50.iloc[-1]
+        qqq_trend = qqq_sma.iloc[-1]
+        gld_trend = gld_sma.iloc[-1]
 
         values = [
+            qqq_last,
+            gld_last,
             qqq_trend,
             gld_trend,
-            ratio_fast,
-            ratio_slow
+            ratio_ema.iloc[-1],
+            ratio_sma.iloc[-1],
         ]
 
-        if not all(math.isfinite(float(x)) for x in values):
+        if not all(
+            math.isfinite(float(x))
+            for x in values
+        ):
             return "BIL"
 
-        # Original dual-condition rotation logic
-        if (
-            ratio_fast > ratio_slow
-            and qqq_last > qqq_trend
-        ):
+        if qqq_confirmation and qqq_last > qqq_trend:
             return "QQQ"
 
-        elif (
-            ratio_fast < ratio_slow
-            and gld_last > gld_trend
-        ):
+        if gld_confirmation and gld_last > gld_trend:
             return "GLD"
 
         return "BIL"
 
+    # ======================================================
+    # TACTICAL VOLATILITY
+    # ======================================================
+
     def _realized_volatility(self, prices, ticker):
 
-        # 64 daily returns require at least 65 closing prices.
-        close = prices[ticker].astype(float)
+        close = prices[ticker].dropna().astype(float)
 
         returns = close.pct_change().dropna().tail(
-            self.VOL_LOOKBACK
+            self.TILT_VOL_LOOKBACK
         )
 
-        if len(returns) < self.VOL_LOOKBACK:
+        if len(returns) < self.TILT_VOL_LOOKBACK:
             return None
 
         volatility = (
@@ -176,51 +220,206 @@ class TradingStrategy(Strategy):
 
         return float(volatility)
 
-    def _calculate_tilt_weight(self, realized_vol):
+    def _calculate_tilt_weight(self, selected_asset, prices):
+
+        # BIL is the defensive rotation outcome.
+        if selected_asset == "BIL":
+            return self.MAX_TILT_WEIGHT
+
+        realized_vol = self._realized_volatility(
+            prices,
+            selected_asset
+        )
 
         if realized_vol is None:
             return 0.0
 
+        # Avoid allocating to an exceptionally volatile asset.
+        if realized_vol >= 0.60:
+            return 0.0
+
         adjusted_vol = max(
             realized_vol,
-            self.MIN_VOL_FLOOR
+            self.MIN_TILT_VOL
         )
 
-        tilt = (
-            self.TARGET_VOL_CONTRIBUTION / adjusted_vol
+        raw_weight = (
+            self.TARGET_TILT_VOL / adjusted_vol
+        )
+
+        # Discretise the allocation to reduce daily turnover.
+        weight = (
+            round(raw_weight / self.TILT_STEP)
+            * self.TILT_STEP
         )
 
         return min(
             self.MAX_TILT_WEIGHT,
-            max(0.0, tilt)
+            max(0.0, weight)
         )
+
+    # ======================================================
+    # COMBINE STRATEGIC AND TACTICAL ALLOCATIONS
+    # ======================================================
 
     def _combine_allocations(self, selected_asset, tilt):
 
-        base = self._base_allocation()
-
-        # Reduce all strategic allocations proportionally.
         final = {
             ticker: weight * (1.0 - tilt)
-            for ticker, weight in base.items()
+            for ticker, weight in self.base_weights.items()
         }
 
-        # Add the tactical overlay to the selected ETF.
         final[selected_asset] = (
             final.get(selected_asset, 0.0) + tilt
         )
 
-        # Include all strategy assets in the output.
         for ticker in self.ROTATION_ASSETS:
             final.setdefault(ticker, 0.0)
 
         return final
 
+    # ======================================================
+    # PORTFOLIO-LEVEL VOLATILITY CONTROL
+    # ======================================================
+
+    def _portfolio_volatility(self, returns, weights, scale):
+
+        # All non-BIL positions are scaled proportionally.
+        risk_return = 0.0
+        risk_weight = 0.0
+
+        for ticker, weight in weights.items():
+
+            if ticker == "BIL":
+                continue
+
+            risk_weight += weight
+
+            risk_return += (
+                weight * returns[ticker]
+            )
+
+        # BIL receives the residual allocation.
+        bil_weight = 1.0 - (scale * risk_weight)
+
+        portfolio_returns = (
+            scale * risk_return
+            + bil_weight * returns["BIL"]
+        )
+
+        return float(
+            portfolio_returns.std(ddof=1)
+            * math.sqrt(self.VOL_ANNUALIZATION)
+        )
+
+    def _apply_portfolio_volatility_control(
+        self,
+        prices,
+        weights
+    ):
+
+        required_assets = list(weights.keys())
+
+        if "BIL" not in required_assets:
+            return weights
+
+        # Calculate aligned returns across the complete portfolio.
+        returns = (
+            prices[required_assets]
+            .astype(float)
+            .pct_change()
+            .replace(
+                [float("inf"), float("-inf")],
+                float("nan")
+            )
+            .dropna()
+            .tail(self.PORTFOLIO_VOL_LOOKBACK)
+        )
+
+        if len(returns) < self.PORTFOLIO_VOL_LOOKBACK:
+            return weights
+
+        # First test the unscaled portfolio.
+        current_vol = self._portfolio_volatility(
+            returns,
+            weights,
+            1.0
+        )
+
+        if not math.isfinite(current_vol):
+            return weights
+
+        # No additional de-risking required.
+        if current_vol <= self.TARGET_PORTFOLIO_VOL:
+            return weights
+
+        # Test the 100% BIL portfolio.
+        cash_vol = self._portfolio_volatility(
+            returns,
+            weights,
+            0.0
+        )
+
+        if cash_vol > self.TARGET_PORTFOLIO_VOL:
+            return {
+                ticker: (1.0 if ticker == "BIL" else 0.0)
+                for ticker in weights
+            }
+
+        # Find the maximum risk exposure consistent
+        # with the estimated portfolio volatility target.
+        low = 0.0
+        high = 1.0
+
+        for _ in range(25):
+
+            mid = (low + high) / 2.0
+
+            estimated_vol = self._portfolio_volatility(
+                returns,
+                weights,
+                mid
+            )
+
+            if estimated_vol <= self.TARGET_PORTFOLIO_VOL:
+                low = mid
+            else:
+                high = mid
+
+        # Round down to reduce unnecessary allocation changes.
+        scale = (
+            math.floor(
+                (low + 1e-12) / self.RISK_SCALE_STEP
+            )
+            * self.RISK_SCALE_STEP
+        )
+
+        scale = max(0.0, min(1.0, scale))
+
+        adjusted = {}
+
+        for ticker, weight in weights.items():
+
+            if ticker == "BIL":
+                continue
+
+            adjusted[ticker] = weight * scale
+
+        adjusted["BIL"] = (
+            1.0 - sum(adjusted.values())
+        )
+
+        return adjusted
+
+    # ======================================================
+    # MAIN STRATEGY
+    # ======================================================
+
     def run(self, data):
 
         ohlcv = data.get("ohlcv", [])
 
-        # Keep the strategic portfolio invested during warm-up.
+        # Preserve the strategic allocation during warm-up.
         if len(ohlcv) < self.TREND_SMA:
             return TargetAllocation(
                 self._base_allocation()
@@ -228,44 +427,58 @@ class TradingStrategy(Strategy):
 
         prices = self._extract_prices(ohlcv)
 
-        if prices is None or len(prices) < self.TREND_SMA:
+        if prices is None:
             return TargetAllocation(
                 self._base_allocation()
             )
 
-        # Determine tactical rotation.
-        selected_asset = self._select_rotation_asset(prices)
+        signal_prices = prices[["QQQ", "GLD"]].dropna()
 
-        # Calculate volatility of the selected ETF.
-        realized_vol = self._realized_volatility(
-            prices,
-            selected_asset
+        if len(signal_prices) < self.TREND_SMA:
+            return TargetAllocation(
+                self._base_allocation()
+            )
+
+        # Select the tactical rotation asset.
+        selected_asset = self._select_rotation_asset(
+            prices
         )
 
-        if realized_vol is None:
-            log(
-                "Invalid volatility calculation. "
-                "Returning strategic allocation."
-            )
-
-            return TargetAllocation(
-                self._base_allocation()
-            )
-
-        # Calculate volatility-adjusted tactical weight.
-        tilt = self._calculate_tilt_weight(realized_vol)
+        # Calculate tactical allocation.
+        tilt = self._calculate_tilt_weight(
+            selected_asset,
+            prices
+        )
 
         # Combine strategic and tactical allocations.
-        final_allocation = self._combine_allocations(
+        allocation = self._combine_allocations(
             selected_asset,
             tilt
         )
 
-        log(
-            f"Rotation: {selected_asset} | "
-            f"Realized Volatility (64d): {realized_vol:.2%} | "
-            f"Tactical Tilt: {tilt:.2%} | "
-            f"Final Allocation: {final_allocation}"
+        # Apply portfolio-level risk control.
+        allocation = self._apply_portfolio_volatility_control(
+            prices,
+            allocation
         )
 
-        return TargetAllocation(final_allocation)
+        # Final normalisation and safety check.
+        total_weight = sum(allocation.values())
+
+        if (
+            not math.isfinite(total_weight)
+            or total_weight <= 0
+        ):
+            return TargetAllocation(
+                self._base_allocation()
+            )
+
+        allocation = {
+            ticker: max(0.0, weight / total_weight)
+            for ticker, weight in allocation.items()
+        }
+
+        return TargetAllocation(allocation)
+
+    def _base_allocation(self):
+        return dict(self.base_weights)
