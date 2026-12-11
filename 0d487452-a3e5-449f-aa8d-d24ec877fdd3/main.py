@@ -10,7 +10,7 @@ class TradingStrategy(Strategy):
 
     def __init__(self):
 
-        base_weights = {
+        self.base_weights = {
             "BND": 0.22,
             "IEF": 0.15,
             "BIL": 0.10,
@@ -24,22 +24,22 @@ class TradingStrategy(Strategy):
 
 
         # Rotation parameters
-        ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
+        self.ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
 
-        RATIO_FAST_EMA = 5
-        RATIO_SLOW_SMA = 50
-        TREND_SMA = 300
+        self.RATIO_FAST_EMA = 5
+        self.RATIO_SLOW_SMA = 50
+        self.TREND_SMA = 300
 
         # Volatility sizing parameters
-        VOL_LOOKBACK = 64
-        VOL_ANNUALIZATION = 252
+        self.VOL_LOOKBACK = 64
+        self.VOL_ANNUALIZATION = 252
 
-        TARGET_VOL_CONTRIBUTION = 0.08
-        MIN_VOL_FLOOR = 0.05
-        MAX_TILT_WEIGHT = 0.40
+        self.TARGET_VOL_CONTRIBUTION = 0.08
+        self.MIN_VOL_FLOOR = 0.05
+        self.MAX_TILT_WEIGHT = 0.40
 
         self.tickers = list(dict.fromkeys(
-            list(base_weights.keys()) + ROTATION_ASSETS
+            list(self.base_weights.keys()) + self.ROTATION_ASSETS
         ))
         self.data_list = []
 
