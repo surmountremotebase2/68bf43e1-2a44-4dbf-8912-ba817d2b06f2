@@ -39,7 +39,7 @@ class TradingStrategy(Strategy):
         MAX_TILT_WEIGHT = 0.40
 
         self.tickers = list(dict.fromkeys(
-            list(self.base_weights.keys()) + self.ROTATION_ASSETS
+            list(base_weights.keys()) + ROTATION_ASSETS
         ))
         self.data_list = []
 
