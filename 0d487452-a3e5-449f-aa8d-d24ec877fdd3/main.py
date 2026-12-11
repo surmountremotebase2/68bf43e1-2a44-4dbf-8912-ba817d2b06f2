@@ -5,36 +5,39 @@ from surmount.base_class import Strategy, TargetAllocation
 from surmount.logging import log
 
 
-class BaseAllocationTiltStrategy(Strategy):
 
-    base_weights = {
-        "BND": 0.22,
-        "IEF": 0.15,
-        "SHY": 0.10,
-        "SCHP": 0.10,
-        "AGG": 0.08,
-        "SPLV": 0.10,
-        "VTI": 0.10,
-        "VXUS": 0.05,
-        "GLD": 0.10
-    }
-
-    # Rotation parameters
-    ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
-
-    RATIO_FAST_EMA = 5
-    RATIO_SLOW_SMA = 50
-    TREND_SMA = 300
-
-    # Volatility sizing parameters
-    VOL_LOOKBACK = 64
-    VOL_ANNUALIZATION = 252
-
-    TARGET_VOL_CONTRIBUTION = 0.08
-    MIN_VOL_FLOOR = 0.05
-    MAX_TILT_WEIGHT = 0.40
+class TradingStrategy(Strategy):
 
     def __init__(self):
+
+        base_weights = {
+            "BND": 0.22,
+            "IEF": 0.15,
+            "SHY": 0.10,
+            "SCHP": 0.10,
+            "BNDX": 0.08,
+            "SPLV": 0.10,
+            "VTI": 0.10,
+            "VXUS": 0.05,
+            "GLD": 0.10,
+        }
+
+
+        # Rotation parameters
+        ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
+
+        RATIO_FAST_EMA = 5
+        RATIO_SLOW_SMA = 50
+        TREND_SMA = 300
+
+        # Volatility sizing parameters
+        VOL_LOOKBACK = 64
+        VOL_ANNUALIZATION = 252
+
+        TARGET_VOL_CONTRIBUTION = 0.08
+        MIN_VOL_FLOOR = 0.05
+        MAX_TILT_WEIGHT = 0.40
+
         self.tickers = list(dict.fromkeys(
             list(self.base_weights.keys()) + self.ROTATION_ASSETS
         ))
