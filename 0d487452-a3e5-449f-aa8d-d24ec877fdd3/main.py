@@ -14,7 +14,7 @@ class TradingStrategy(Strategy):
 
         self.base_weights = {
             "BIL": 0.30,
-            "AGG": 0.20,
+            "SHY": 0.20,
             "IEF": 0.10,
             "BND": 0.10,
             "GLD": 0.10,
@@ -30,7 +30,7 @@ class TradingStrategy(Strategy):
         self.ROTATION_ASSETS = ["QQQ", "GLD", "BIL"]
 
         self.RATIO_FAST_EMA = 10
-        self.RATIO_SLOW_SMA = 50
+        self.RATIO_SLOW_SMA = 100
         self.TREND_SMA = 200
         self.SIGNAL_CONFIRMATION = 5
 
