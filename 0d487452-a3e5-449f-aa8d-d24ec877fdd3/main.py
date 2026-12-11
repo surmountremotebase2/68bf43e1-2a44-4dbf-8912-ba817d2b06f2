@@ -13,16 +13,13 @@ class TradingStrategy(Strategy):
         # --------------------------------------------------
 
         self.base_weights = {
-            "BIL": 0.30,
+            "BIL": 0.50,
             "SHY": 0.20,
             "IEF": 0.10,
-            "BND": 0.10,
+            "BND": 0.05,
             "GLD": 0.10,
-            "SPLV": 0.10,
-            "VTI": 0.05,
-            "VXUS": 0.05,
+            "SPLV": 0.05,
         }
-
         # --------------------------------------------------
         # Tactical rotation
         # --------------------------------------------------
@@ -41,19 +38,15 @@ class TradingStrategy(Strategy):
         self.TILT_VOL_LOOKBACK = 126
         self.VOL_ANNUALIZATION = 252
 
-        self.TARGET_TILT_VOL = 0.035
-        self.MIN_TILT_VOL = 0.10
-        self.MAX_TILT_WEIGHT = 0.15
-        self.TILT_STEP = 0.05
+        self.TARGET_TILT_VOL = 0.01
+        self.MIN_TILT_VOL = 0.12
 
-        # --------------------------------------------------
-        # Portfolio-level volatility control
-        # --------------------------------------------------
+        self.MAX_TILT_WEIGHT = 0.05
+        self.MAX_CASH_TILT_WEIGHT = 0.15
 
         self.PORTFOLIO_VOL_LOOKBACK = 126
-        self.TARGET_PORTFOLIO_VOL = 0.05
-        self.RISK_SCALE_STEP = 0.05
-
+        self.TARGET_PORTFOLIO_VOL = 0.025
+        self.RISK_SCALE_STEP = 0.025
         # --------------------------------------------------
         # Data configuration
         # --------------------------------------------------
@@ -222,9 +215,9 @@ class TradingStrategy(Strategy):
 
     def _calculate_tilt_weight(self, selected_asset, prices):
 
-        # BIL is the defensive rotation outcome.
+        # Cash allocation is allowed a larger defensive overlay.
         if selected_asset == "BIL":
-            return self.MAX_TILT_WEIGHT
+            return self.MAX_CASH_TILT_WEIGHT
 
         realized_vol = self._realized_volatility(
             prices,
@@ -234,7 +227,6 @@ class TradingStrategy(Strategy):
         if realized_vol is None:
             return 0.0
 
-        # Avoid allocating to an exceptionally volatile asset.
         if realized_vol >= 0.60:
             return 0.0
 
@@ -247,10 +239,9 @@ class TradingStrategy(Strategy):
             self.TARGET_TILT_VOL / adjusted_vol
         )
 
-        # Discretise the allocation to reduce daily turnover.
         weight = (
-            round(raw_weight / self.TILT_STEP)
-            * self.TILT_STEP
+            round(raw_weight / 0.025)
+            * 0.025
         )
 
         return min(
@@ -258,6 +249,7 @@ class TradingStrategy(Strategy):
             max(0.0, weight)
         )
 
+        
     # ======================================================
     # COMBINE STRATEGIC AND TACTICAL ALLOCATIONS
     # ======================================================
