@@ -12,7 +12,7 @@ class BaseAllocationTiltStrategy(Strategy):
         "IEF": 0.15,
         "SHY": 0.10,
         "SCHP": 0.10,
-        "BNDX": 0.08,
+        "AGG": 0.08,
         "SPLV": 0.10,
         "VTI": 0.10,
         "VXUS": 0.05,
