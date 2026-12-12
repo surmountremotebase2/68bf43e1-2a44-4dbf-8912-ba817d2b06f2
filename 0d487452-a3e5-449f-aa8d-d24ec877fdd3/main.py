@@ -13,13 +13,12 @@ class TradingStrategy(Strategy):
         # --------------------------------------------------
 
         self.base_weights = {
-            "BIL": 0.40,
+            "BIL": 0.45,
             "VTI": 0.25,
             "IEF": 0.10,
             "BND": 0.05,
             "GLD": 0.10,
-            "SPLV": 0.05,
-            "PXH": 0.05
+            "SPLV": 0.05
         }
         # --------------------------------------------------
         # Tactical rotation
