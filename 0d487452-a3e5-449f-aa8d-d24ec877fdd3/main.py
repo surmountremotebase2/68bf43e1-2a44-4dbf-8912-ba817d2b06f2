@@ -14,7 +14,7 @@ class TradingStrategy(Strategy):
 
         self.base_weights = {
             "BIL": 0.50,
-            "SHY": 0.20,
+            "VTI": 0.20,
             "IEF": 0.10,
             "BND": 0.05,
             "GLD": 0.10,
